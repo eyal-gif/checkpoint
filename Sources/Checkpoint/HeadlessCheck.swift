@@ -63,6 +63,7 @@ final class HeadlessCheck {
                           styleMask: [.borderless], backing: .buffered, defer: false)
         host = NSHostingView(rootView: RootView(model: model, actions: PanelActions(drag: { _ in }, hide: {})))
         window.contentView = host
+        EditorLayoutFix.install()
     }
 
     static func makeIcon(into dir: URL) {
@@ -90,6 +91,7 @@ final class HeadlessCheck {
             themeIntegrity()
             for id in ThemeID.allCases { await snapshots(id) }
             await caretOnSelection()
+            await punctuationDirection()
 
             print("INFO  typing regression, fix ON")
             TypingFix.freezeAlignment = true
@@ -240,6 +242,31 @@ final class HeadlessCheck {
             window.makeFirstResponder(nil)
             check("[\(id.rawValue)] caret visible on selection bar", r >= 3, "caret/selection contrast \(String(format: "%.1f", r))")
         }
+    }
+
+    /// A Hebrew keyboard makes macOS tag typed punctuation as a right-to-left run, which drew
+    /// "20:00" as "2000:". Tag it the same way here and check the field drops the tag.
+    func punctuationDirection() async {
+        var b = Board()
+        b.add(title: "Deck", subgoal: "")
+        model.board = b
+        model.editing = false
+        await pause(0.1)
+        layout()
+        guard let f = fields().first else { check("typed punctuation keeps no direction tag", false, "no field"); return }
+        window.makeFirstResponder(f)
+        await pause(0.05)
+        for ch in "20:" { key(String(ch)); await pause(0.02) }
+        guard let tv = f.currentEditor() as? NSTextView, let ts = tv.textStorage, ts.length == 3 else {
+            check("typed punctuation keeps no direction tag", false, "no editor"); return
+        }
+        ts.addAttribute(.writingDirection, value: [NSNumber(value: 1)], range: NSRange(location: 2, length: 1))
+        for ch in "00" { key(String(ch)); await pause(0.02) }
+        var tagged = false
+        ts.enumerateAttribute(.writingDirection, in: NSRange(location: 0, length: ts.length)) { v, _, _ in if v != nil { tagged = true } }
+        let caret = tv.selectedRange().location, shown = tv.string
+        window.makeFirstResponder(nil)
+        check("typed punctuation keeps no direction tag", !tagged && shown == "20:00" && caret == 5, "text='\(shown)' tagged=\(tagged) caret=\(caret)")
     }
 
     // MARK: typing

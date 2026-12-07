@@ -36,6 +36,8 @@ your real quests. To try the app with throwaway data, run the binary directly (q
 | `Sources/Checkpoint/Themes20.swift`, `ThemesHits.swift` | Later themes and their pixel art. |
 | `Sources/Checkpoint/Retro.swift` | Pixel font, seven-segment digits, XP bar, title decor, bands, backdrops. |
 | `Sources/Checkpoint/StatusViews.swift` | The bottom strip, one style per theme. |
+| `Sources/Checkpoint/Hints.swift` | Hover descriptions (system tooltips never show in an app that doesn't activate). |
+| `Sources/Checkpoint/EditorLayoutFix.swift` | Keeps punctuation typed on a Hebrew keyboard from being drawn out of place. |
 | `Sources/Checkpoint/HeadlessCheck.swift` | Automated checks: theme integrity, contrast, typing, snapshots. |
 | `Tests/CheckpointCoreTests/` | Unit tests. |
 

@@ -12,27 +12,37 @@ struct RootView: View {
     let actions: PanelActions
 
     private var compact: Bool { model.board.settings.mode == .compact && !model.editing }
+    /// Title bar only. Editing and notices always show in full, so nothing important is ever hidden.
+    private var rolled: Bool { model.board.settings.rolledUp && !model.editing && model.notice == nil }
 
+    /// The panel at its designed size, zoomed as a whole so text, buttons and pixel art grow together.
     var body: some View {
+        let k = CGFloat(model.board.settings.scale)
+        Zoom(scale: k) { panelBody.scaleEffect(k, anchor: .topLeading) }
+    }
+
+    private var panelBody: some View {
         let p = Theme.palette
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             TitleBar(model: model, actions: actions)
-            BandView(band: p.band)
-            if let header = p.listHeader, !model.editing, !compact {
-                Text(String(format: header, model.board.quests.count))
-                    .font(Theme.chromeFont).foregroundStyle(p.textOnFace)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 7).padding(.top, 4)
+            if !rolled {
+                BandView(band: p.band)
+                if let header = p.listHeader, !model.editing, !compact {
+                    Text(String(format: header, model.board.quests.count))
+                        .font(Theme.chromeFont).foregroundStyle(p.textOnFace)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 7).padding(.top, 4)
+                }
+                Group {
+                    if model.editing { EditView(model: model) }
+                    else if compact { CompactView(model: model) }
+                    else { CardsView(model: model) }
+                }
+                .padding(6)
+                StatusStrip(model: model)
             }
-            Group {
-                if model.editing { EditView(model: model) }
-                else if compact { CompactView(model: model) }
-                else { CardsView(model: model) }
-            }
-            .padding(6)
-            StatusStrip(model: model)
         }
-        .frame(width: compact ? 280 : 320)
+        .frame(width: ((compact ? 280 : 320) * CGFloat(model.board.settings.width)).rounded())
         .fixedSize(horizontal: false, vertical: true)
         .modifier(WindowFrame(theme: model.board.settings.theme))
         .onExitCommand {
@@ -51,6 +61,23 @@ struct RootView: View {
             }
         }
         .opacity(0).accessibilityHidden(true)
+    }
+}
+
+/// Reserves `scale` times the content's own size. The content is laid out at its designed size and
+/// drawn enlarged by `scaleEffect`, which on its own would leave the layout (and the window) unscaled.
+struct Zoom: Layout {
+    var scale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let v = subviews.first else { return .zero }
+        let s = v.sizeThatFits(.unspecified)
+        return CGSize(width: (s.width * scale).rounded(), height: (s.height * scale).rounded())
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let v = subviews.first else { return }
+        v.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(v.sizeThatFits(.unspecified)))
     }
 }
 
@@ -110,20 +137,24 @@ struct TitleBar: View {
                     .allowsHitTesting(false)
                 }
                 .accessibilityLabel("Checkpoint title bar. Drag to move.")
+                .hint(s.positionLocked ? "Position is locked. Unlock it to drag the panel."
+                                       : "Drag to move the panel. Double-click switches between compact and all quests.")
             if p.trailingDecor != .none { DecorView(decor: p.trailingDecor).accessibilityHidden(true) }
 
             Button { model.board.settings.alwaysOnTop.toggle() } label: {
                 Image(systemName: s.alwaysOnTop ? "pin.fill" : "pin.slash").font(.system(size: 8, weight: .bold))
             }
             .buttonStyle(ChromeButtonStyle(active: s.alwaysOnTop))
-            .help(s.alwaysOnTop ? "Always on top: on" : "Always on top: off")
+            .hint(s.alwaysOnTop ? "Always on top is on: the panel floats above other windows. Click to let windows cover it."
+                                : "Always on top is off: other windows can cover the panel. Click to keep it above them.")
             .accessibilityLabel(s.alwaysOnTop ? "Always on top, on" : "Always on top, off")
 
             Button { model.board.settings.positionLocked.toggle() } label: {
                 Image(systemName: s.positionLocked ? "lock.fill" : "lock.open").font(.system(size: 8, weight: .bold))
             }
             .buttonStyle(ChromeButtonStyle(active: s.positionLocked))
-            .help(s.positionLocked ? "Position locked" : "Position unlocked")
+            .hint(s.positionLocked ? "Position is locked: the panel can't be dragged. Click to unlock."
+                                   : "Lock position: stops the panel from being dragged by accident.")
             .accessibilityLabel(s.positionLocked ? "Position locked" : "Position unlocked")
 
             Button { model.editing.toggle() } label: {
@@ -131,28 +162,67 @@ struct TitleBar: View {
             }
             .buttonStyle(ChromeButtonStyle(active: model.editing))
             .keyboardShortcut("e", modifiers: .command)
-            .help("Edit quests (⌘E)")
+            .hint(model.editing ? "Close the editor (⌘E)."
+                                : "Edit (⌘E): add, rename, reorder or drop quests, change text size and theme.")
             .accessibilityLabel("Edit quests")
 
-            Button(action: toggleMode) { Text(s.mode == .compact ? "□" : "_") }
-                .buttonStyle(ChromeButtonStyle())
-                .keyboardShortcut(".", modifiers: .command)
-                .help(s.mode == .compact ? "Show all quests (⌘.)" : "Compact (⌘.)")
-                .accessibilityLabel(s.mode == .compact ? "Show all quests" : "Compact mode")
+            // Three layouts, one button each; the current one is shown pressed.
+            layoutButton(.cards, icon: "list.bullet", label: "All quests",
+                         hint: "All quests: show every quest as a card.")
+            layoutButton(.compact, icon: "rectangle", label: "Compact",
+                         hint: "Compact: every quest on one line; only the focused one shows its next step.")
+            layoutButton(.minimized, icon: "minus", label: "Minimize to title bar",
+                         hint: "Minimize: shrink to this title bar only, for a movie or a meeting. It keeps floating.")
 
             Button(action: actions.hide) { Text("×") }
                 .buttonStyle(ChromeButtonStyle())
                 .keyboardShortcut("w", modifiers: .command)
-                .help("Hide (bring back from the menu bar)")
+                .hint("Hide the panel (⌘W). Bring it back from the flag icon in the menu bar.")
                 .accessibilityLabel("Hide panel")
         }
         .padding(3)
         .frame(height: 22)
         .background(Theme.titleBar)
+        .background(layoutShortcuts)
     }
 
+    enum PanelLayout { case cards, compact, minimized }
+
+    private var layout: PanelLayout {
+        let s = model.board.settings
+        return s.rolledUp ? .minimized : (s.mode == .compact ? .compact : .cards)
+    }
+
+    private func set(_ l: PanelLayout) {
+        model.editing = false
+        model.board.settings.rolledUp = l == .minimized
+        if l != .minimized { model.board.settings.mode = l == .compact ? .compact : .cards }
+    }
+
+    private func layoutButton(_ l: PanelLayout, icon: String, label: String, hint: String) -> some View {
+        let on = layout == l && !model.editing
+        return Button { set(l) } label: { Image(systemName: icon).font(.system(size: 8, weight: .bold)) }
+            .buttonStyle(ChromeButtonStyle(active: on))
+            .hint(on ? "\(label) (current layout)." : hint)
+            .accessibilityLabel(on ? "\(label), current layout" : label)
+    }
+
+    /// Double-click on the title, and ⌘. : minimized opens back up, otherwise all quests <-> compact.
     private func toggleMode() {
-        model.board.settings.mode = model.board.settings.mode == .compact ? .cards : .compact
+        switch layout {
+        case .minimized: set(model.board.settings.mode == .compact ? .compact : .cards)
+        case .compact: set(.cards)
+        case .cards: set(.compact)
+        }
+    }
+
+    /// ⌘. and ⌘M keep working without owning a visible button each.
+    private var layoutShortcuts: some View {
+        ZStack {
+            Button("", action: toggleMode).keyboardShortcut(".", modifiers: .command)
+            Button("") { layout == .minimized ? toggleMode() : set(.minimized) }.keyboardShortcut("m", modifiers: .command)
+        }
+        .opacity(0).accessibilityHidden(true)
     }
 }
 
@@ -207,6 +277,7 @@ struct QuestCard: View {
                     .frame(width: 14, height: 16)
             }
             .buttonStyle(.plain)
+            .hint(focused ? "This is the quest you're focused on." : "Focus on this quest.")
             .accessibilityLabel(focused ? "\(quest.title), current focus" : "Focus on \(quest.title)")
 
             VStack(alignment: .leading, spacing: 3) {
@@ -229,7 +300,7 @@ struct QuestCard: View {
 
             Button { model.finish(quest.id) } label: { Text("✓") }
                 .buttonStyle(ChromeButtonStyle())
-                .help("Quest complete")
+                .hint("Finish this quest: removes it and gives +100 XP.")
                 .accessibilityLabel("Finish \(quest.title)")
         }
         .padding(6)
@@ -262,6 +333,7 @@ struct EmptyState: View {
             Text("Insert disk 1 of 3.").font(Theme.chromeFont).foregroundStyle(Theme.palette.faceInk.map { $0.opacity(0.8) } ?? Theme.muted)
             Button("New quest") { model.editing = true }
                 .buttonStyle(ChromeButtonStyle())
+                .hint("Open the editor and type your first quest (⌘N).")
                 .keyboardShortcut("n", modifiers: .command)
         }
         .frame(maxWidth: .infinity)
@@ -271,48 +343,57 @@ struct EmptyState: View {
 
 // MARK: - Compact
 
+/// Every quest on one line each; only the focused one also shows its next step.
+/// Click a row to focus it. For a single line of screen space, minimize instead.
 struct CompactView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        if model.board.quests.isEmpty {
+            EmptyState(model: model)
+        } else {
+            VStack(spacing: 2) {
+                ForEach(model.board.quests) { q in row(q) }
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_ q: Quest) -> some View {
         let p = Theme.palette
-        if let q = model.board.focused {
-            let ink = p.cardInk(focused: true)
-            let row = HStack(spacing: 6) {
-                PixelIcon(art: p.focusMark, scale: 1.4)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(q.title).font(Theme.questFont).foregroundStyle(ink).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .direction(for: q.title)
+        let focused = model.board.focusedID == q.id
+        let ink = p.cardInk(focused: focused)
+        let content = HStack(spacing: 6) {
+            Button { model.board.focus(q.id) } label: {
+                PixelIcon(art: focused ? p.focusMark : p.idleMark, scale: 1.4).frame(width: 14, height: 16)
+            }
+            .buttonStyle(.plain)
+            .hint(focused ? "This is the quest you're focused on." : "Focus on this quest.")
+            .accessibilityLabel(focused ? "\(q.title), current focus" : "Focus on \(q.title)")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(q.title).font(Theme.questFont).foregroundStyle(ink).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .direction(for: q.title)
+                if focused {
                     Text((TextDirection.isRTL(q.subgoal.isEmpty ? q.title : q.subgoal) ? "↲ " : "↳ ") + (q.subgoal.isEmpty ? "…" : q.subgoal))
                         .font(Theme.bodyFont).foregroundStyle(p.cardMuted(focused: true)).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .direction(for: q.subgoal.isEmpty ? q.title : q.subgoal)
                 }
-                if model.board.quests.count > 1 {
-                    Button(action: next) { Text("⇅") }
-                        .buttonStyle(ChromeButtonStyle())
-                        .help("Next quest")
-                        .accessibilityLabel("Switch to next quest")
-                }
-                Button { model.finish(q.id) } label: { Text("✓") }
-                    .buttonStyle(ChromeButtonStyle())
-                    .accessibilityLabel("Finish \(q.title)")
             }
-            switch p.focus {
-            case .sunken: row
-            case .invert: row.padding(4).background(p.selection, in: RoundedRectangle(cornerRadius: p.radius, style: .continuous))
-            case .box: row.padding(5).box(p.card, emphasized: true)
-            }
-        } else {
-            EmptyState(model: model)
+            Button { model.finish(q.id) } label: { Text("✓") }
+                .buttonStyle(ChromeButtonStyle())
+                .hint("Finish this quest: removes it and gives +100 XP.")
+                .accessibilityLabel("Finish \(q.title)")
         }
-    }
-
-    private func next() {
-        let qs = model.board.quests
-        guard let i = qs.firstIndex(where: { $0.id == model.board.focusedID }) else { return }
-        model.board.focus(qs[(i + 1) % qs.count].id)
+        Group {
+            switch p.focus {
+            case .sunken: content.padding(.horizontal, 3).padding(.vertical, 2).background(focused ? Theme.card : Theme.face)
+            case .invert: content.padding(4).background(p.cardFill(focused: focused), in: RoundedRectangle(cornerRadius: p.radius, style: .continuous))
+            case .box: content.padding(4).box(p.card, emphasized: focused)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { model.board.focus(q.id) }
     }
 }
 
@@ -339,14 +420,16 @@ struct EditView: View {
                     VStack(spacing: 2) {
                         Button { model.board.move(q.id, by: -1) } label: { Text("▲") }
                             .buttonStyle(ChromeButtonStyle()).disabled(i == 0)
+                            .hint("Move this quest up.")
                             .accessibilityLabel("Move \(q.title) up")
                         Button { model.board.move(q.id, by: 1) } label: { Text("▼") }
                             .buttonStyle(ChromeButtonStyle()).disabled(i == model.board.quests.count - 1)
+                            .hint("Move this quest down.")
                             .accessibilityLabel("Move \(q.title) down")
                     }
                     Button { model.board.remove(q.id) } label: { Text("✕") }
                         .buttonStyle(ChromeButtonStyle())
-                        .help("Drop quest (no XP)")
+                        .hint("Drop this quest without finishing it (no XP).")
                         .accessibilityLabel("Delete \(q.title)")
                 }
             }
@@ -356,27 +439,52 @@ struct EditView: View {
                         .padding(4).box(Theme.card, sunken: true)
                     Button("Add", action: add).buttonStyle(ChromeButtonStyle())
                         .disabled(Board.clean(newTitle).isEmpty)
+                        .hint("Add the quest you typed (or press Enter). Up to \(Board.maxQuests) quests.")
                 }
             } else {
                 Text("\(Board.maxQuests)/\(Board.maxQuests) slots full. Finish one to start another.")
                     .font(Theme.chromeFont).foregroundStyle(Theme.palette.faceInk ?? Theme.muted)
             }
             if model.themeGallery { ThemeGallery(model: model) }
-            HStack {
+            HStack(spacing: 4) {
                 ThemePicker(model: model)
-                Spacer()
+                Spacer(minLength: 0)
+                SizeButtons(model: model)
                 Button("Done") {
                     model.editing = false
                     NotificationCenter.default.post(name: .cpEndTyping, object: nil)
                 }
                     .buttonStyle(ChromeButtonStyle())
                     .keyboardShortcut(.return, modifiers: .command)
+                    .hint("Close the editor (⌘↩ or Esc). Changes are saved as you type.")
             }
         }
     }
 
     private func add() {
         if model.board.add(title: newTitle) != nil { newTitle = "" }
+    }
+}
+
+/// Panel zoom: A− / A+ step through `PanelScale.steps`. Text, buttons and art grow together.
+struct SizeButtons: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let scale = model.board.settings.scale
+        let smaller = PanelScale.smaller(than: scale), larger = PanelScale.larger(than: scale)
+        HStack(spacing: 2) {
+            Button { model.board.settings.scale = smaller } label: { Text("A−") }
+                .buttonStyle(ChromeButtonStyle()).disabled(smaller == scale)
+                .keyboardShortcut("-", modifiers: .command)
+                .hint("Smaller text and panel (⌘−). Now \(PanelScale.label(scale)).")
+                .accessibilityLabel("Smaller size, now \(PanelScale.label(scale))")
+            Button { model.board.settings.scale = larger } label: { Text("A+") }
+                .buttonStyle(ChromeButtonStyle()).disabled(larger == scale)
+                .keyboardShortcut("=", modifiers: .command)
+                .hint("Larger text and panel (⌘+). Now \(PanelScale.label(scale)).")
+                .accessibilityLabel("Larger size, now \(PanelScale.label(scale))")
+        }
     }
 }
 
@@ -468,6 +576,7 @@ struct CommitField: View {
 // MARK: - Theme picker
 
 /// Current theme as a button: a small swatch and its name. Opens the gallery above it.
+/// Once a theme is chosen it can shrink to the swatch alone (`showThemePicker` off); it never leaves the panel.
 struct ThemePicker: View {
     @ObservedObject var model: AppModel
 
@@ -476,12 +585,15 @@ struct ThemePicker: View {
         Button { model.themeGallery.toggle() } label: {
             HStack(spacing: 4) {
                 ThemeSwatch(id: id, width: 26, height: 16)
-                Text(id.displayName).lineLimit(1)
-                Text(model.themeGallery ? "▾" : "▸")
+                if model.board.settings.showThemePicker || model.themeGallery {
+                    Text(id.displayName).lineLimit(1)
+                    Text(model.themeGallery ? "▾" : "▸")
+                }
             }
         }
         .buttonStyle(ChromeButtonStyle(active: model.themeGallery))
-        .help("Theme: \(id.displayName). Click to choose from \(ThemeID.allCases.count).")
+        .hint(model.themeGallery ? "Close the theme gallery."
+                                 : "Theme: \(id.displayName). Click to choose from \(ThemeID.allCases.count) themes.")
         .accessibilityLabel("Theme \(id.displayName). Choose theme")
     }
 }
@@ -500,6 +612,7 @@ struct ThemeGallery: View {
                 ForEach(ThemeGroup.allCases, id: \.self) { g in
                     Button(g.displayName) { model.themeGroup = g }
                         .buttonStyle(ChromeButtonStyle(active: g == group))
+                        .hint("Show the \(g.displayName) themes.")
                         .accessibilityLabel("\(g.displayName) themes\(g == group ? ", shown" : "")")
                 }
             }
@@ -519,10 +632,18 @@ struct ThemeGallery: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(id.reference)
+                    .hint("\(id.displayName). \(id.reference)")
                     .accessibilityLabel("Theme \(id.displayName)\(on ? ", selected" : "")")
                 }
             }
+            let full = model.board.settings.showThemePicker
+            Button(full ? "Shrink picker to icon" : "Show theme name on picker") {
+                if full { model.themeGallery = false }
+                model.board.settings.showThemePicker.toggle()
+            }
+            .buttonStyle(ChromeButtonStyle())
+            .hint(full ? "Picked your theme? This shrinks the picker to its small icon. Click the icon any time to open this gallery again."
+                       : "Show the theme's name next to the picker icon again.")
         }
         .padding(4)
         .box(p.face, sunken: true)
@@ -598,7 +719,7 @@ struct StatusStrip: View {
             if let n = model.notice {
                 Text(n).lineLimit(2)
                 Spacer(minLength: 0)
-                Button("OK") { model.notice = nil }.buttonStyle(ChromeButtonStyle())
+                Button("OK") { model.notice = nil }.buttonStyle(ChromeButtonStyle()).hint("Dismiss this message.")
             } else if let s = model.status {
                 Text(s).lineLimit(1)
                 Spacer(minLength: 0)

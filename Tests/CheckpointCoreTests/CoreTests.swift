@@ -348,4 +348,63 @@ import Testing
         b.completedCount = 12
         #expect(b.level == 3 && abs(b.levelProgress - 0.4) < 1e-9)
     }
+
+    @Test func newSettingsDefaultWhenMissingFromOlderFiles() throws {
+        let json = #"{"version":1,"quests":[],"settings":{"alwaysOnTop":false}}"#
+        let b = try JSONDecoder().decode(Board.self, from: Data(json.utf8))
+        #expect(b.settings.scale == PanelScale.normal && !b.settings.rolledUp && b.settings.showThemePicker)
+    }
+
+    @Test func newSettingsRoundTrip() throws {
+        var b = Board()
+        b.settings.scale = 1.5
+        b.settings.rolledUp = true
+        b.settings.showThemePicker = false
+        let back = try JSONDecoder().decode(Board.self, from: JSONEncoder().encode(b))
+        #expect(back.settings == b.settings)
+    }
+
+    @Test func finishingAQuestRecordsHistoryNewestFirst() throws {
+        var b = Board()
+        let a = b.add(title: "First", subgoal: "step")!, c = b.add(title: "שני")!
+        b.finish(a.id, at: Date(timeIntervalSince1970: 100))
+        b.finish(c.id, at: Date(timeIntervalSince1970: 200))
+        #expect(b.history.map(\.title) == ["שני", "First"])
+        #expect(b.history[1].subgoal == "step" && b.history[1].finishedAt == 100)
+        let back = try JSONDecoder().decode(Board.self, from: JSONEncoder().encode(b))
+        #expect(back.history == b.history)
+        let d = b.add(title: "Dropped")!
+        b.remove(d.id)
+        #expect(b.history.count == 2)
+    }
+
+    @Test func historyIsCappedAndMissingInOlderFiles() throws {
+        var b = Board()
+        for i in 0..<(Board.maxHistory + 5) {
+            let q = b.add(title: "Q\(i)")!
+            b.finish(q.id, at: Date(timeIntervalSince1970: Double(i)))
+        }
+        #expect(b.history.count == Board.maxHistory && b.history.first?.title == "Q\(Board.maxHistory + 4)")
+        let old = try JSONDecoder().decode(Board.self, from: Data(#"{"version":1,"quests":[],"completedCount":3}"#.utf8))
+        #expect(old.history.isEmpty && old.completedCount == 3 && old.settings.width == PanelWidth.normal)
+    }
+
+    @Test func widthIsAlwaysAnAllowedStep() throws {
+        for (raw, want) in [("0.1", 1.0), ("9", 2.0), ("1.3", 1.25), ("\"x\"", 1.0)] {
+            let json = #"{"version":1,"quests":[],"settings":{"width":\#(raw)}}"#
+            let b = try JSONDecoder().decode(Board.self, from: Data(json.utf8))
+            #expect(b.settings.width == want)
+        }
+    }
+
+    @Test func scaleIsAlwaysAnAllowedStep() throws {
+        for (raw, want) in [("0.01", 1.0), ("99", 2.0), ("1.27", 1.3), ("-3", 1.0), ("\"big\"", 1.0)] {
+            let json = #"{"version":1,"quests":[],"settings":{"scale":\#(raw)}}"#
+            let b = try JSONDecoder().decode(Board.self, from: Data(json.utf8))
+            #expect(b.settings.scale == want)
+        }
+        #expect(PanelScale.larger(than: 1.0) == 1.15 && PanelScale.larger(than: 2.0) == 2.0)
+        #expect(PanelScale.smaller(than: 1.15) == 1.0 && PanelScale.smaller(than: 1.0) == 1.0)
+        #expect(PanelScale.nearest(.nan) == 1.0 && PanelScale.label(1.15) == "115%")
+    }
 }

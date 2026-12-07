@@ -187,8 +187,74 @@ public struct Settings: Codable, Equatable {
     /// Keyed by display ID (CGDirectDisplayID as string).
     public var positions: [String: SavedPosition] = [:]
     public var lastDisplay: String?
+    /// Whole-panel zoom (text, buttons and art together). Always one of `PanelScale.steps`.
+    public var scale: Double = PanelScale.normal
+    /// Rolled up to the title bar only (movie, meeting). Stays floating; the view mode is kept for when it unrolls.
+    public var rolledUp = false
+    /// Off: the theme picker in edit mode shrinks to its swatch (picking once is usually enough). Still clickable.
+    public var showThemePicker = true
+    /// Panel width, separate from zoom: wider leaves more room for long titles. Always one of `PanelWidth.steps`.
+    public var width: Double = PanelWidth.normal
 
     public init() {}
+}
+
+/// Panel width steps (multiples of the normal width). Text size does not change, only the room for it.
+public enum PanelWidth {
+    public static let normal = 1.0
+    public static let steps: [Double] = [1.0, 1.25, 1.5, 2.0]
+
+    public static func nearest(_ value: Double) -> Double {
+        guard value.isFinite else { return normal }
+        return steps.min { abs($0 - value) < abs($1 - value) } ?? normal
+    }
+
+    public static func label(_ value: Double) -> String {
+        switch nearest(value) {
+        case 1.25: return "Wide"
+        case 1.5: return "Wider"
+        case 2.0: return "Widest"
+        default: return "Normal"
+        }
+    }
+}
+
+/// A finished quest, kept so the menu can show what got done and when.
+public struct FinishedQuest: Codable, Equatable {
+    public var title: String
+    public var subgoal: String
+    /// Seconds since 1970.
+    public var finishedAt: Double
+
+    public init(title: String, subgoal: String = "", finishedAt: Double) {
+        self.title = title
+        self.subgoal = subgoal
+        self.finishedAt = finishedAt
+    }
+}
+
+/// Panel zoom steps. Kept to a short list so every size is one that has been looked at.
+public enum PanelScale {
+    public static let normal = 1.0
+    public static let steps: [Double] = [1.0, 1.15, 1.3, 1.5, 1.75, 2.0]
+
+    /// Nearest allowed step, so a hand-edited or damaged value can't make the panel tiny or huge.
+    public static func nearest(_ value: Double) -> Double {
+        guard value.isFinite else { return normal }
+        return steps.min { abs($0 - value) < abs($1 - value) } ?? normal
+    }
+
+    public static func larger(than value: Double) -> Double {
+        let v = nearest(value)
+        return steps.first { $0 > v } ?? v
+    }
+
+    public static func smaller(than value: Double) -> Double {
+        let v = nearest(value)
+        return steps.last { $0 < v } ?? v
+    }
+
+    public static func label(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 }
 
 /// Everything the app persists. Version field lets us migrate later.
@@ -200,6 +266,9 @@ public struct Board: Codable, Equatable {
     public var quests: [Quest] = []
     public var focusedID: UUID?
     public var completedCount = 0
+    /// Finished quests, newest first, capped at `maxHistory`. Local only, like everything else.
+    public var history: [FinishedQuest] = []
+    public static let maxHistory = 200
     public var settings = Settings()
 
     public init() {}
@@ -267,10 +336,12 @@ public struct Board: Codable, Equatable {
     }
 
     /// Finishes (removes) a quest and counts it. Focus moves to the first remaining quest.
-    public mutating func finish(_ id: UUID) {
+    public mutating func finish(_ id: UUID, at date: Date = Date()) {
         guard let i = index(id) else { return }
-        quests.remove(at: i)
+        let q = quests.remove(at: i)
         completedCount += 1
+        history.insert(FinishedQuest(title: q.title, subgoal: q.subgoal, finishedAt: date.timeIntervalSince1970), at: 0)
+        if history.count > Board.maxHistory { history.removeLast(history.count - Board.maxHistory) }
         if focusedID == id { focusedID = quests.first?.id }
     }
 
@@ -283,6 +354,9 @@ public struct Board: Codable, Equatable {
         if quests.count > Board.maxQuests { quests = Array(quests.prefix(Board.maxQuests)) }
         if focused == nil { focusedID = quests.first?.id }
         if completedCount < 0 { completedCount = 0 }
+        history = history.map { FinishedQuest(title: Board.clean($0.title), subgoal: Board.clean($0.subgoal), finishedAt: $0.finishedAt) }
+            .filter { !$0.title.isEmpty && $0.finishedAt.isFinite }
+        if history.count > Board.maxHistory { history = Array(history.prefix(Board.maxHistory)) }
     }
 
     private func index(_ id: UUID) -> Int? { quests.firstIndex { $0.id == id } }
@@ -324,6 +398,10 @@ extension Settings {
         theme = (try? c.decodeIfPresent(ThemeID.self, forKey: .theme)) ?? theme
         positions = (try? c.decodeIfPresent([String: SavedPosition].self, forKey: .positions)) ?? [:]
         lastDisplay = try c.decodeIfPresent(String.self, forKey: .lastDisplay)
+        scale = PanelScale.nearest((try? c.decodeIfPresent(Double.self, forKey: .scale)) ?? scale)
+        rolledUp = (try? c.decodeIfPresent(Bool.self, forKey: .rolledUp)) ?? rolledUp
+        showThemePicker = (try? c.decodeIfPresent(Bool.self, forKey: .showThemePicker)) ?? showThemePicker
+        width = PanelWidth.nearest((try? c.decodeIfPresent(Double.self, forKey: .width)) ?? width)
     }
 }
 
@@ -338,6 +416,7 @@ extension Board {
         quests = try c.decodeIfPresent([Quest].self, forKey: .quests) ?? []
         focusedID = try c.decodeIfPresent(UUID.self, forKey: .focusedID)
         completedCount = try c.decodeIfPresent(Int.self, forKey: .completedCount) ?? 0
+        history = (try? c.decodeIfPresent([FinishedQuest].self, forKey: .history)) ?? []
         settings = (try? c.decodeIfPresent(Settings.self, forKey: .settings)) ?? Settings()
     }
 }

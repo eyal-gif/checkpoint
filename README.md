@@ -9,7 +9,7 @@ It stays on top, never steals focus from the app you're in, and comes in 28 retr
 
 - **Local only.** No server, no account, no telemetry, no sync, no timers, no notifications, no login item.
 - **Never steals focus.** It's a non-activating panel: clicking it doesn't pull you out of your editor or browser.
-- **Hebrew / RTL aware.** Each line aligns by its own text direction.
+- **Hebrew / RTL aware.** Each line aligns by its own text direction, and times like 20:00 type correctly on a Hebrew keyboard.
 - **28 themes**, all drawn in code. No images or assets copied from anywhere.
 
 ## Requirements
@@ -30,15 +30,59 @@ open build/next/Checkpoint.app
 The app is signed ad-hoc for your own Mac. It isn't notarized, so it's meant to be built from source, not downloaded
 as a binary. To use your own bundle id: `CP_BUNDLE_ID=com.you.checkpoint scripts/build_app.sh`.
 
-Your data lives in `~/Library/Application Support/Checkpoint/state.json`. That's all it writes.
+Your data lives in `~/Library/Application Support/Checkpoint/state.json`: quests, settings and the history of
+finished quests (the latest 200). That's all it writes.
 
 ## Using it
 
-- **Menu bar flag icon**: Show/Hide, Edit Quests…, Always on Top, Lock Position, Compact Mode, Theme, Bring Panel Here, Quit.
-- **Title bar**: drag to move (double-click toggles compact). Buttons: 📌 always on top · 🔒 lock position · ✎ edit · `_`/`□` compact/cards · `×` hide.
-- **Cards**: click a card or its marker to focus it. Type the next tiny step in the ↳ line. ✓ finishes the quest (+100 XP, every 5 is a level).
-- **Edit (⌘E)**: rename, set the sub-goal, ▲▼ reorder, ✕ drop without XP, add up to 5 quests, pick a theme.
-- **Keys** (while the panel has keyboard focus): ⌘E edit, ⌘. compact, ⌘1–5 focus, ⌘W hide, Esc/⌘↩ done.
+### Menu bar flag icon
+
+| Item | What it does |
+|---|---|
+| Show / Hide Panel | Shows or hides the floating panel. |
+| Edit Quests… | Opens edit mode. |
+| Always on Top · Lock Position | Keep the panel above other windows · stop it from being dragged. |
+| Compact Mode · Title Bar Only | The same layouts as the title bar buttons (see below). |
+| Size | Zooms the whole panel, text and buttons together: 100%, 115%, 130%, 150%, 175%, 200%. |
+| Width | Makes the panel wider without changing text size: Normal, Wide, Wider, Widest. |
+| Bring Panel Here | Moves the panel to the screen the pointer is on. |
+| Theme | All 28 themes, by group. |
+| History | Finished quests, newest first, grouped by day with the time. "Clear History" empties the list (the score stays). |
+| Quit Checkpoint | Saves and quits. |
+
+### Title bar
+
+Drag it to move the panel; double-click it to switch between all quests and compact. Buttons, left to right:
+
+- 📌 always on top · 🔒 lock position · ✎ edit (⌘E)
+- Three layout buttons; the current one looks pressed:
+  - **All quests**: every quest as a card, with an editable next step.
+  - **Compact** (⌘.): every quest on one line; only the focused one also shows its next step. Click a row to focus it.
+  - **Minimize** (⌘M): only the title bar is left, still floating. For a movie or a meeting.
+- `×` hide (⌘W). Bring it back from the menu bar icon.
+
+**Hover** over any button for a moment to read what it does.
+
+### Quests
+
+- **Cards**: click a card or its marker to focus it. Type the next tiny step in the ↳ line.
+- **✓** finishes the quest: +100 XP (every 5 is a level) and it goes into History.
+- **Edit (⌘E)**: rename, set the sub-goal, ▲▼ reorder, ✕ drop without XP or history, add up to 5 quests,
+  `A−`/`A+` for size, and the theme picker. The picker can shrink to its small swatch once you've chosen.
+
+### Keys (while the panel has keyboard focus)
+
+| Key | Action |
+|---|---|
+| ⌘E | Edit |
+| ⌘. | All quests ↔ compact |
+| ⌘M | Minimize to the title bar and back |
+| ⌘1–5 | Focus quest 1–5 |
+| ⌘N | New quest |
+| ⌘W | Hide |
+| Esc / ⌘↩ | Done |
+| ⌘− / ⌘+ | Smaller / larger (in edit mode) |
+| ⌘X ⌘C ⌘V ⌘A ⌘Z | The usual editing keys, in text fields |
 
 ## Themes
 
@@ -63,6 +107,8 @@ Want to add one? See [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-theme).
   the keyboard (needed to type), but the app you're in stays frontmost. Enter, Done, or Esc hands the keyboard back.
 - **Screens**: position is remembered per display, relative to its visible area. The panel stays on-screen and snaps
   to edges within 18pt. If a display disappears, it moves to one that's there. "Bring Panel Here" is the manual rescue.
+- **Size and width**: zoom scales the drawn panel, so pixel art gets softer above 100%. Height always follows the content.
+- **History** is a plain list in the save file. Quests finished before this feature existed were never recorded.
 - **Spaces and full screen**: the panel joins all Spaces and may sit beside full-screen apps. macOS has the final say,
   so there's no promise it overlays every full-screen app or game.
 

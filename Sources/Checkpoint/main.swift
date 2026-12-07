@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             url = Store.defaultURL()
         }
         model = AppModel(store: Store(url: url))
+        EditorLayoutFix.install()
         panel = PanelController(model: model)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -72,6 +73,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Always on Top", #selector(togglePin), on: s.alwaysOnTop))
         menu.addItem(item("Lock Position", #selector(toggleLock), on: s.positionLocked))
         menu.addItem(item("Compact Mode", #selector(toggleCompact), on: s.mode == .compact))
+        menu.addItem(item("Title Bar Only", #selector(toggleRolledUp), on: s.rolledUp))
+        let sizes = NSMenu()
+        for step in PanelScale.steps {
+            let i = item(PanelScale.label(step), #selector(pickScale(_:)), on: s.scale == step)
+            i.representedObject = step
+            sizes.addItem(i)
+        }
+        let sizeItem = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
+        sizeItem.submenu = sizes
+        menu.addItem(sizeItem)
+        let widths = NSMenu()
+        for step in PanelWidth.steps {
+            let i = item(PanelWidth.label(step), #selector(pickWidth(_:)), on: s.width == step)
+            i.representedObject = step
+            widths.addItem(i)
+        }
+        let widthItem = NSMenuItem(title: "Width", action: nil, keyEquivalent: "")
+        widthItem.submenu = widths
+        menu.addItem(widthItem)
         menu.addItem(item("Bring Panel Here", #selector(bringHere)))
         let themes = NSMenu()
         for g in ThemeGroup.allCases {
@@ -89,8 +109,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
         themeItem.submenu = themes
         menu.addItem(themeItem)
+        menu.addItem(historyItem())
         menu.addItem(.separator())
         menu.addItem(item("Quit Checkpoint", #selector(quit), key: "q"))
+    }
+
+    /// Finished quests, newest first, grouped by day. Read-only: it shows what got done and when.
+    private func historyItem() -> NSMenuItem {
+        let history = model.board.history
+        let sub = NSMenu()
+        if history.isEmpty {
+            sub.addItem(disabled("No finished quests yet"))
+        } else {
+            let day = DateFormatter(); day.dateStyle = .medium; day.timeStyle = .none; day.doesRelativeDateFormatting = true
+            let time = DateFormatter(); time.dateStyle = .none; time.timeStyle = .short
+            var lastDay = ""
+            for q in history.prefix(AppDelegate.historyShown) {
+                let date = Date(timeIntervalSince1970: q.finishedAt)
+                let d = day.string(from: date)
+                if d != lastDay {
+                    if !lastDay.isEmpty { sub.addItem(.separator()) }
+                    sub.addItem(disabled(d))
+                    lastDay = d
+                }
+                let i = disabled("✓ \(q.title)  ·  \(time.string(from: date))")
+                if !q.subgoal.isEmpty { i.toolTip = q.subgoal }
+                sub.addItem(i)
+            }
+            if history.count > AppDelegate.historyShown {
+                sub.addItem(.separator())
+                sub.addItem(disabled("…and \(history.count - AppDelegate.historyShown) older"))
+            }
+            sub.addItem(.separator())
+            // Confirmed inside the menu (a second click), so no alert has to bring the app forward.
+            let clear = NSMenuItem(title: "Clear History", action: nil, keyEquivalent: "")
+            let confirm = NSMenu()
+            confirm.addItem(item("Remove \(history.count) finished quest\(history.count == 1 ? "" : "s") from the list", #selector(clearHistory)))
+            clear.submenu = confirm
+            sub.addItem(clear)
+        }
+        let i = NSMenuItem(title: history.isEmpty ? "History" : "History (\(history.count))", action: nil, keyEquivalent: "")
+        i.submenu = sub
+        return i
+    }
+    static let historyShown = 30
+
+    private func disabled(_ title: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        return i
     }
 
     private func item(_ title: String, _ action: Selector, on: Bool = false, key: String = "") -> NSMenuItem {
@@ -111,6 +178,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func toggleCompact() {
         model.board.settings.mode = model.board.settings.mode == .compact ? .cards : .compact
     }
+    @objc func toggleRolledUp() { model.board.settings.rolledUp.toggle() }
+    @objc func pickScale(_ sender: NSMenuItem) {
+        if let step = sender.representedObject as? Double { model.board.settings.scale = PanelScale.nearest(step) }
+    }
+    @objc func pickWidth(_ sender: NSMenuItem) {
+        if let step = sender.representedObject as? Double { model.board.settings.width = PanelWidth.nearest(step) }
+    }
+    @objc func clearHistory() { model.board.history = [] }
     @objc func pickTheme(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let id = ThemeID(rawValue: raw) { model.board.settings.theme = id }
     }

@@ -47,6 +47,8 @@ final class QuestPanel: NSPanel {
     }
 
     override func sendEvent(_ e: NSEvent) {
+        // A hover description must never linger over what the user is clicking or typing.
+        if [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel].contains(e.type) { HintWindow.shared.hide() }
         if handleEditKey(e) { return }
         super.sendEvent(e)
         tintCaret()
@@ -120,6 +122,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Shows the panel without activating the app or stealing keyboard focus.
     func show() { panel.orderFrontRegardless() }
     func hide() {
+        HintWindow.shared.hide()
         if panel.isKeyWindow { model.editing = false }
         model.saveNow()
         panel.orderOut(nil)
@@ -150,6 +153,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     func fitToContent() {
         let size = measurer.sizeThatFits(in: CGSize(width: 10_000, height: 10_000))
         guard size.width > 0, size.height > 0 else { return }
+        HintWindow.shared.scale = CGFloat(model.board.settings.scale)
         var f = PanelGeometry.resize(panel.frame, to: size)
         if let v = visibleFrame(for: f) { f = PanelGeometry.clamp(f, to: v) }
         if f != panel.frame { setFrame(f) }
